@@ -24,7 +24,7 @@ pip install PySide6 dnspython requests
 python dns_checker.pyw
 ```
 
-Также файл `dns_checker_gui.pyw` можно запускать напрямую через `pythonw` без консольного окна.
+Также файл `dns_checker.pyw` можно запускать напрямую через `pythonw` без консольного окна.
 
 ## Конфигурация
 
