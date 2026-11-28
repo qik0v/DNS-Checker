@@ -1,3 +1,5 @@
+<img width="842" height="662" alt="{4E4562F2-942B-4123-8534-1A6E67DD13B7}" src="https://github.com/user-attachments/assets/363bed1d-9b0a-4f24-8a15-39b91e72b1d1" />
+
 # DNS Checker
 
 Утилита для Windows для проверки доступности сайтов и сервисов через список DoH-серверов (`DNS-over-HTTPS`) и быстрого переключения DNS в Google Chrome.
@@ -26,7 +28,7 @@ python dns_checker_gui.pyw
 
 ## Конфигурация
 
-Файлы конфигурации должны лежать рядом с `dns_checker_gui.pyw`:
+Файлы конфигурации должны лежать рядом с `dns_checker.pyw`:
 
 - `dns.txt` — список DoH URL по одному на строку. Пустые строки и строки, начинающиеся с `#`, игнорируются:
 
