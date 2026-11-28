@@ -2005,9 +2005,6 @@ class DNSCheckerWindow(QWidget):
         self.btn_run = PillButton("Проверить", "play", "primary")
         self.btn_run.clicked.connect(self.toggle_check)
 
-        self.btn_copy_best = PillButton("Копировать лучший", "copy", "smart")
-        self.btn_copy_best.clicked.connect(self.copy_best_or_selected)
-
         self.btn_filter_working = QPushButton("Только рабочие")
         self.btn_filter_working.setCheckable(True)
         self.btn_filter_working.setFixedHeight(36)
@@ -2056,7 +2053,6 @@ class DNSCheckerWindow(QWidget):
         self.btn_reload.clicked.connect(self._on_reload_clicked)
 
         bar.addWidget(self.btn_run)
-        bar.addWidget(self.btn_copy_best)
         bar.addWidget(self.btn_filter_working)
         bar.addStretch(1)
         bar.addWidget(self.btn_reset_policy)
@@ -2456,32 +2452,11 @@ class DNSCheckerWindow(QWidget):
         avg_lat = int(sum(latencies) / len(latencies)) if latencies else 99999
         return (smart_cnt, clean_cnt, ok_cnt, -avg_lat)
 
-    def _find_best_server(self) -> Optional[str]:
-        best_srv = None
-        best_score = (-1, -1, -1, -999999)
-        for srv in self.server_order:
-            if srv == SYSTEM_DNS_KEY:
-                continue
-            res_map = self.server_results.get(srv, {})
-            if not any(r.ok for r in res_map.values()):
-                continue
-            sc = self._server_score(srv)
-            if sc > best_score:
-                best_score = sc
-                best_srv = srv
-        return best_srv
-
     def _update_global_metrics(self) -> None:
         total_srv = len(self.server_order)
         working_srv = sum(
             1 for s in self.server_order if any(r.ok for r in self.server_results.get(s, {}).values())
         )
-        best = self._find_best_server()
-        if best:
-            self.btn_copy_best.setText(f"Копировать · {urlparse(best).netloc}")
-        else:
-            self.btn_copy_best.setText("Копировать лучший")
-
         if any(self.server_results.values()):
             self.top_bar.status_lbl.setText(f"{working_srv} / {total_srv}")
 
@@ -2576,17 +2551,6 @@ class DNSCheckerWindow(QWidget):
     def _copy_server_url(self, srv: str) -> None:
         if srv != SYSTEM_DNS_KEY:
             QApplication.clipboard().setText(srv)
-
-    def copy_best_or_selected(self) -> None:
-        """Copies the best-scoring working DoH server to clipboard."""
-        target = self._find_best_server()
-        if not target:
-            for srv in self.server_order:
-                if srv != SYSTEM_DNS_KEY:
-                    target = srv
-                    break
-        if target:
-            QApplication.clipboard().setText(target)
 
     def _on_cell_clicked(self, srv: str, svc_name: str) -> None:
         pass
