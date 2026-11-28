@@ -33,7 +33,6 @@ python dns_checker.pyw
 - `dns.txt` — список DoH URL по одному на строку. Пустые строки и строки, начинающиеся с `#`, игнорируются:
 
 ```text
-# Один DoH-сервер на строку
 https://dns.example.com/dns-query
 https://doh.example.org/dns-query
 ```
