@@ -21,7 +21,7 @@ pip install PySide6 dnspython requests
 ## Запуск:
 
 ```bash
-python dns_checker_gui.pyw
+python dns_checker.pyw
 ```
 
 Также файл `dns_checker_gui.pyw` можно запускать напрямую через `pythonw` без консольного окна.
