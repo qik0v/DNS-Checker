@@ -1,0 +1,5 @@
+AI Studio | aistudio.google.com | /
+Gemini | gemini.google.com | /app
+ChatGPT | chatgpt.com | /backend-api/me
+Claude | claude.ai | /api/organizations
+Copilot | copilot.microsoft.com | /
