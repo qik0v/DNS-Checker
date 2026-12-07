@@ -54,58 +54,82 @@ SITES_FILE = APP_DIR / "sites.txt"
 CHROME_POLICY_PATH = r"SOFTWARE\Policies\Google\Chrome"
 SYSTEM_DNS_KEY = "__system_dns__"
 
-CLOUDFLARE_CIDRS = tuple(
-    ipaddress.ip_network(c)
-    for c in (
-        "103.21.244.0/22",
-        "103.22.200.0/22",
-        "103.31.4.0/22",
-        "104.16.0.0/13",
-        "104.24.0.0/14",
-        "108.162.192.0/18",
-        "131.0.72.0/22",
-        "141.101.64.0/18",
-        "162.158.0.0/15",
-        "172.64.0.0/13",
-        "173.245.48.0/20",
-        "188.114.96.0/20",
-        "190.93.240.0/20",
-        "197.234.240.0/22",
-        "198.41.128.0/17",
-    )
-)
+_CIDR_TIMEOUT = 5
 
-GOOGLE_CIDRS = tuple(
-    ipaddress.ip_network(c)
-    for c in (
-        "64.233.160.0/19",
-        "66.102.0.0/20",
-        "66.249.64.0/19",
-        "72.14.192.0/18",
-        "74.125.0.0/16",
-        "108.177.0.0/17",
-        "142.250.0.0/15",
-        "172.217.0.0/16",
-        "172.253.0.0/16",
-        "173.194.0.0/16",
-        "192.178.0.0/15",
-        "209.85.128.0/17",
-        "216.58.192.0/19",
-        "216.239.32.0/19",
-    )
-)
 
-MICROSOFT_CIDRS = tuple(
-    ipaddress.ip_network(c)
-    for c in (
-        "13.104.0.0/14",
-        "20.0.0.0/11",
-        "23.0.0.0/12",
-        "52.0.0.0/11",
-        "104.64.0.0/10",
-        "204.79.197.0/24",
-    )
-)
+def _cidr_from_cloudflare() -> tuple:
+    try:
+        text = requests.get(
+            "https://www.cloudflare.com/ips-v4", timeout=_CIDR_TIMEOUT
+        ).text
+        return tuple(
+            ipaddress.ip_network(line.strip(), strict=False)
+            for line in text.splitlines()
+            if line.strip()
+        )
+    except Exception:
+        return ()
+
+
+def _cidr_from_google() -> tuple:
+    try:
+        data = requests.get(
+            "https://www.gstatic.com/ipranges/goog.json", timeout=_CIDR_TIMEOUT
+        ).json()
+        return tuple(
+            ipaddress.ip_network(p["ipv4Prefix"], strict=False)
+            for p in data.get("prefixes", [])
+            if "ipv4Prefix" in p
+        )
+    except Exception:
+        return ()
+
+
+_cloudflare_cache = None
+_google_cache = None
+
+
+def get_cloudflare_cidrs() -> tuple:
+    global _cloudflare_cache
+    if _cloudflare_cache is None:
+        _cloudflare_cache = _cidr_from_cloudflare()
+    return _cloudflare_cache
+
+
+def get_google_cidrs() -> tuple:
+    global _google_cache
+    if _google_cache is None:
+        _google_cache = _cidr_from_google()
+    return _google_cache
+
+
+def _cidr_from_microsoft() -> tuple:
+    try:
+        data = requests.get(
+            "https://download.microsoft.com/download/7/1/D/"
+            "71D86715-5596-4529-9B13-DA13A5DE5B63/"
+            "ServiceTags_Public_latest.json",
+            timeout=_CIDR_TIMEOUT,
+        ).json()
+        nets = [
+            ipaddress.ip_network(prefix, strict=False)
+            for tag in data.get("values", [])
+            for prefix in tag.get("properties", {}).get("addressPrefixes", [])
+            if ":" not in prefix
+        ]
+        return tuple(ipaddress.collapse_addresses(nets))
+    except Exception:
+        return ()
+
+
+_microsoft_cache = None
+
+
+def get_microsoft_cidrs() -> tuple:
+    global _microsoft_cache
+    if _microsoft_cache is None:
+        _microsoft_cache = _cidr_from_microsoft()
+    return _microsoft_cache
 
 AI_SERVICES = []
 
@@ -424,6 +448,9 @@ def reload_services_from_disk() -> list[dict]:
             raw_lines = SITES_FILE.read_text(encoding="utf-8", errors="ignore").splitlines()
         except Exception:
             raw_lines = []
+        google_cidrs = get_google_cidrs()
+        cf_cidrs = get_cloudflare_cidrs()
+        ms_cidrs = get_microsoft_cidrs()
         for raw in raw_lines:
             line = raw.strip()
             if not line or line.startswith("#"):
@@ -441,7 +468,7 @@ def reload_services_from_disk() -> list[dict]:
                         "domain": svc_dom,
                         "path": svc_path,
                         "cf_trace": svc_dom in ("chatgpt.com", "claude.ai"),
-                        "vendor_cidrs": GOOGLE_CIDRS if "google" in svc_dom or "gemini" in svc_dom else (MICROSOFT_CIDRS if "microsoft" in svc_dom or "bing" in svc_dom else CLOUDFLARE_CIDRS),
+                        "vendor_cidrs": google_cidrs if "google" in svc_dom or "gemini" in svc_dom else (ms_cidrs if "microsoft" in svc_dom or "bing" in svc_dom else cf_cidrs),
                         "blocked_countries": {"RU", "BY", "CN", "HK", "MO", "IR", "KP", "CU", "SY", "VE", "AF", "SD"} if svc_dom in ("chatgpt.com", "claude.ai") else set(),
                         "geo_block_markers": ("unsupported_country", "not available in your country", "banned the country or region", "error 1009", "access denied"),
                         "ok_markers": ("unauthorized", "detail", "token", "session", "aistudio", "gemini", "copilot"),
@@ -471,12 +498,18 @@ def is_valid_public_ip(ip_str: str) -> bool:
 
 
 def _ip_in_cidrs(ip_str: str, cidrs: tuple) -> bool:
-    """Checks whether an IPv4 address belongs to any network in cidrs."""
+    """Checks whether an IPv4 address belongs to any network in cidrs.
+
+    Returns True when cidrs is empty (vendor unknown): an empty list means the
+    CIDR download failed, so we must not flag the IP as an SNI proxy.
+    """
+    if not cidrs:
+        return True
     try:
         ip_obj = ipaddress.ip_address(ip_str)
         return any(ip_obj in net for net in cidrs)
     except ValueError:
-        return False
+        return True
 
 
 def _slash24(ip_str: str) -> str:
@@ -2448,7 +2481,9 @@ class DNSCheckerWindow(QWidget):
     def _update_global_metrics(self) -> None:
         total_srv = len(self.server_order)
         working_srv = sum(
-            1 for s in self.server_order if any(r.ok for r in self.server_results.get(s, {}).values())
+            1
+            for s in self.server_order
+            if any(r.ok and r.is_proxied for r in self.server_results.get(s, {}).values())
         )
         if any(self.server_results.values()):
             self.top_bar.status_lbl.setText(f"{working_srv} / {total_srv}")
@@ -2498,9 +2533,9 @@ class DNSCheckerWindow(QWidget):
             if card is None:
                 continue
             if only_working:
-                has_ok = any(r.ok for r in self.server_results.get(srv, {}).values())
-                card.setVisible(has_ok)
-                if has_ok:
+                has_green = any(r.ok and r.is_proxied for r in self.server_results.get(srv, {}).values())
+                card.setVisible(has_green)
+                if has_green:
                     any_doh_visible = True
             else:
                 card.setVisible(True)
