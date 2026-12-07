@@ -1,4 +1,4 @@
-<img width="939" height="662" alt="{E8835D51-A063-4366-98F0-264E05EA8365}" src="https://github.com/user-attachments/assets/588d6500-9d83-4dab-822a-0c9f48aa3401" />
+<img width="940" height="660" alt="Screenshot 2026-12-07 23-19-06" src="https://github.com/user-attachments/assets/67d09b94-3513-497a-8562-b3cb9a2c94f5" />
 
 # DNS Checker
 
