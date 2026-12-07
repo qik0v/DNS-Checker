@@ -398,17 +398,20 @@ def apply_chrome_doh_policy(doh_url: Optional[str]) -> tuple[bool, str]:
 
 def load_servers_from_disk() -> list[str]:
     """Loads unique DoH URLs strictly from dns.txt."""
-    if not DNS_FILE.exists():
+    if not DNS_FILE.is_file():
         return []
     found: list[str] = []
-    with open(DNS_FILE, "r", encoding="utf-8", errors="ignore") as f:
-        for raw_line in f:
-            line = raw_line.strip()
-            if not line or line.startswith("#"):
-                continue
-            urls = re.findall(r"https?://[^\s,;\"'<>]+", line)
-            for u in urls:
-                found.append(u.rstrip(".,;"))
+    try:
+        with open(DNS_FILE, "r", encoding="utf-8", errors="ignore") as f:
+            for raw_line in f:
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                urls = re.findall(r"https?://[^\s,;\"'<>]+", line)
+                for u in urls:
+                    found.append(u.rstrip(".,;"))
+    except OSError:
+        return []
     return list(dict.fromkeys(found))
 
 
@@ -2140,19 +2143,9 @@ class DNSCheckerWindow(QWidget):
         self._build_empty_cards(servers)
         self.progress_line.set_progress(0.0, instant=True)
         self._sync_run_button()
-        missing: list[str] = []
-        if not DNS_FILE.exists():
-            missing.append("dns.txt не найден")
-        elif not servers:
-            missing.append("dns.txt пуст")
-        if not SITES_FILE.exists():
-            missing.append("sites.txt не найден")
-        elif not AI_SERVICES:
-            missing.append("sites.txt пуст")
-        if missing:
-            self.top_bar.status_lbl.setText(" · ".join(missing))
-        else:
-            self.top_bar.status_lbl.setText(f"{len(servers)} серверов · {len(AI_SERVICES)} сервисов")
+        dns_part = f"dns.txt {len(servers)}" if DNS_FILE.is_file() else "dns.txt не найден"
+        sites_part = f"sites.txt {len(AI_SERVICES)}" if SITES_FILE.is_file() else "sites.txt не найден"
+        self.top_bar.status_lbl.setText(f"{dns_part} · {sites_part}")
 
     def _sync_pinned_margin(self) -> None:
         sb = self.scroll.verticalScrollBar()
