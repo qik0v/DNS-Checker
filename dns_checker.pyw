@@ -1217,6 +1217,10 @@ class SvgIconButton(QPushButton):
                 background-color: {THEME["primary_container"]};
                 border-color: {THEME["primary"]};
             }}
+            QPushButton:disabled {{
+                background-color: transparent;
+                border-color: transparent;
+            }}
             """
         )
         if checkable:
@@ -1237,13 +1241,20 @@ class SvgIconButton(QPushButton):
                 render_spinner_pixmap(self._icon_size, THEME["primary"], get_spinner_manager().angle)
             )
             return
-        if self.isChecked():
+        if not self.isEnabled():
+            color = THEME["text_muted"]
+        elif self.isChecked():
             color = THEME["on_primary_container"]
         elif self._hovered:
             color = self._hover_color
         else:
             color = self._icon_color
         self._apply_icon(render_svg_pixmap(self._svg_key, self._icon_size, color))
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange:
+            self._sync_icon()
 
     def _on_spin_tick(self, angle: int) -> None:
         if self._spinning:
@@ -1590,7 +1601,11 @@ class ServerRowCard(QFrame):
         self._expanded = expanded
         self.compact_badge.setVisible(not expanded)
         self.sub_lbl.setVisible(expanded)
-        if expanded:
+        # The fixed name column only makes sense while service chips actually
+        # fill the rest of the row. Without chips (sites.txt missing) the layout
+        # has nothing to stretch, so the whole row would be centred and the
+        # action buttons would drift into the middle of the card.
+        if expanded and self.chips:
             self.left_box.setMinimumWidth(165)
             self.left_box.setMaximumWidth(210)
         else:
@@ -2143,7 +2158,7 @@ class DNSCheckerWindow(QWidget):
         self.pinned_layout.setContentsMargins(0, 0, 11, 0)
         self.pinned_layout.setSpacing(0)
 
-        self.system_divider = QWidget()
+        self.system_divider = QWidget(self.pinned_box)
         self.system_divider.setFixedHeight(14)
         self.system_divider.setStyleSheet("background: transparent;")
         div_layout = QHBoxLayout(self.system_divider)
@@ -2214,6 +2229,7 @@ class DNSCheckerWindow(QWidget):
         self._cancel_pending_checks()
         reload_services_from_disk()
         servers = load_servers_from_disk()
+        self._sync_expand_button()
         self._build_empty_cards(servers)
         self.progress_line.set_progress(0.0, instant=True)
         self._sync_run_button()
@@ -2258,7 +2274,6 @@ class DNSCheckerWindow(QWidget):
 
         active_policy = get_active_chrome_doh_policy()
         self.pinned_box.setVisible(True)
-        self.system_divider.setVisible(bool(servers))
 
         for srv in all_targets:
             card = ServerRowCard(srv, expanded=self.expanded_mode)
@@ -2275,14 +2290,21 @@ class DNSCheckerWindow(QWidget):
                 self.pinned_layout.addWidget(self.system_divider)
             else:
                 self.cards_layout.insertWidget(self.cards_layout.count() - 2, card)
+        # Toggle the divider only after it lives in the pinned layout: showing a
+        # parentless widget would flash it on screen as a stray top-level window.
+        self.system_divider.setVisible(bool(servers))
         self._sync_reset_policy_button()
         QTimer.singleShot(0, self._sync_pinned_margin)
         QTimer.singleShot(0, self._sync_badge_widths)
 
     def _toggle_expanded_mode(self, checked: bool) -> None:
         self.expanded_mode = checked
-        if checked and self.width() < 1040:
-            self.resize(1120, self.height())
+        if checked and self.width() < 1040 and not self.isMaximized():
+            target = 1120
+            screen = self.screen()
+            if screen is not None:
+                target = min(target, screen.availableGeometry().width())
+            self.resize(target, self.height())
         for card in self.row_cards.values():
             card.set_expanded(checked)
 
@@ -2293,6 +2315,11 @@ class DNSCheckerWindow(QWidget):
             for svc in AI_SERVICES
             if svc["name"] not in self.server_results.get(srv, {})
         ]
+
+    def _sync_expand_button(self) -> None:
+        """Keeps the expanded view toggle usable even when sites.txt is missing."""
+        self.btn_expand.setEnabled(True)
+        self.btn_expand.setToolTip("Расширенный режим (показать сервисы)")
 
     def _sync_run_button(self) -> None:
         if self.is_running:
