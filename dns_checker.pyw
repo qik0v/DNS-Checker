@@ -2119,14 +2119,6 @@ class DNSCheckerWindow(QWidget):
         self.cards_layout = QVBoxLayout(self.cards_container)
         self.cards_layout.setContentsMargins(0, 0, 4, 0)
         self.cards_layout.setSpacing(6)
-
-        self.empty_lbl = QLabel("Файлы dns.txt / sites.txt не найдены или пусты. Добавьте DoH-серверы в dns.txt и сервисы в sites.txt.")
-        self.empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_lbl.setFont(QFont("Segoe UI", 9))
-        self.empty_lbl.setStyleSheet(f"color: {THEME['text_muted']}; padding: 48px;")
-        self.empty_lbl.hide()
-
-        self.cards_layout.addWidget(self.empty_lbl)
         self.cards_layout.addStretch(1)
 
         self.scroll.setWidget(self.cards_container)
@@ -2148,12 +2140,19 @@ class DNSCheckerWindow(QWidget):
         self._build_empty_cards(servers)
         self.progress_line.set_progress(0.0, instant=True)
         self._sync_run_button()
-        if servers and AI_SERVICES:
-            self.top_bar.status_lbl.setText(f"{len(servers)} из dns.txt · {len(AI_SERVICES)} из sites.txt")
+        missing: list[str] = []
+        if not DNS_FILE.exists():
+            missing.append("dns.txt не найден")
         elif not servers:
-            self.top_bar.status_lbl.setText("dns.txt пуст")
+            missing.append("dns.txt пуст")
+        if not SITES_FILE.exists():
+            missing.append("sites.txt не найден")
+        elif not AI_SERVICES:
+            missing.append("sites.txt пуст")
+        if missing:
+            self.top_bar.status_lbl.setText(" · ".join(missing))
         else:
-            self.top_bar.status_lbl.setText("sites.txt пуст")
+            self.top_bar.status_lbl.setText(f"{len(servers)} серверов · {len(AI_SERVICES)} сервисов")
 
     def _sync_pinned_margin(self) -> None:
         sb = self.scroll.verticalScrollBar()
@@ -2168,15 +2167,14 @@ class DNSCheckerWindow(QWidget):
             card.deleteLater()
         self.row_cards.clear()
 
-        all_targets = [SYSTEM_DNS_KEY, *servers] if AI_SERVICES or servers else []
+        all_targets = [SYSTEM_DNS_KEY, *servers]
         self.server_order = list(all_targets)
         self.base_server_order = list(all_targets)
         self.server_results = {srv: {} for srv in all_targets}
 
         active_policy = get_active_chrome_doh_policy()
-        self.empty_lbl.setVisible(len(all_targets) == 0)
-        self.pinned_box.setVisible(len(all_targets) > 0)
-        self.system_divider.setVisible(bool(all_targets and servers))
+        self.pinned_box.setVisible(True)
+        self.system_divider.setVisible(bool(servers))
 
         for srv in all_targets:
             card = ServerRowCard(srv, expanded=self.expanded_mode)
@@ -2520,9 +2518,7 @@ class DNSCheckerWindow(QWidget):
             if card is not None:
                 self.cards_layout.removeWidget(card)
 
-        insert_pos = self.cards_layout.indexOf(self.empty_lbl)
-        if insert_pos < 0:
-            insert_pos = self.cards_layout.count()
+        insert_pos = 0
 
         for srv in ordered_doh:
             card = self.row_cards.get(srv)
