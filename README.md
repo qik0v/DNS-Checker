@@ -1,8 +1,6 @@
 # DNS Checker
 <img width="940" height="660" alt="Screenshot 2026-12-07 23-19-06" src="https://github.com/user-attachments/assets/67d09b94-3513-497a-8562-b3cb9a2c94f5" />
 
----
-
 Приложение для Windows, выполняющее проверку списка DoH-серверов по заданным сайтам, отображающее фактически доступные серверы и позволяющее переключать DNS в Google Chrome одним нажатием.
 
 ## Что умеет?
