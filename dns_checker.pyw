@@ -1963,6 +1963,7 @@ class DNSCheckerWindow(QWidget):
 
         self.baseline_ips: dict[str, set[str]] = {}
         self.server_order: list[str] = []
+        self.base_server_order: list[str] = []
         self.server_results: dict[str, dict[str, ProbeResult]] = {}
         self.row_cards: dict[str, ServerRowCard] = {}
         self.selected_server: Optional[str] = None
@@ -2032,7 +2033,7 @@ class DNSCheckerWindow(QWidget):
             }}
             """
         )
-        self.btn_filter_working.clicked.connect(self._apply_filters_and_sort)
+        self.btn_filter_working.clicked.connect(self._on_filter_toggled)
 
         self.btn_reset_policy = SvgIconButton(
             "reset_policy",
@@ -2169,6 +2170,7 @@ class DNSCheckerWindow(QWidget):
 
         all_targets = [SYSTEM_DNS_KEY, *servers] if AI_SERVICES or servers else []
         self.server_order = list(all_targets)
+        self.base_server_order = list(all_targets)
         self.server_results = {srv: {} for srv in all_targets}
 
         active_policy = get_active_chrome_doh_policy()
@@ -2298,7 +2300,7 @@ class DNSCheckerWindow(QWidget):
         done_count = sum(len(self.server_results.get(s, {})) for s in self.server_order)
         self.progress_line.set_progress(done_count / max(1, total_count) if done_count else 0.0)
         self._update_global_metrics()
-        self._apply_filters_and_sort()
+        self._apply_filters_and_sort(sort=False)
         if not any(self.server_results.values()):
             self.top_bar.status_lbl.setText("Остановлено")
 
@@ -2421,7 +2423,7 @@ class DNSCheckerWindow(QWidget):
         self.progress_line.set_progress(1.0)
         self._sync_run_button()
         self._update_global_metrics()
-        self._apply_filters_and_sort()
+        self._apply_filters_and_sort(sort=False)
 
     def _on_audit_finished(self, run_id: int) -> None:
         if run_id != self._audit_run_id:
@@ -2441,7 +2443,7 @@ class DNSCheckerWindow(QWidget):
         self._sync_run_button()
         self.progress_line.set_progress(1.0)
         self._update_global_metrics()
-        self._apply_filters_and_sort()
+        self._apply_filters_and_sort(sort=False)
 
     def _server_score(self, srv: str) -> tuple[int, int, int, int]:
         res_map = self.server_results.get(srv, {})
@@ -2460,34 +2462,64 @@ class DNSCheckerWindow(QWidget):
         if any(self.server_results.values()):
             self.top_bar.status_lbl.setText(f"{working_srv} / {total_srv}")
 
-    def _apply_filters_and_sort(self) -> None:
+    def _on_filter_toggled(self, *_args) -> None:
+        """Sorts the list while the "Только рабочие" filter is on; restores dns.txt order when off."""
+        self._apply_filters_and_sort(self.btn_filter_working.isChecked())
+
+    def _apply_filters_and_sort(self, sort: bool = True) -> None:
+        """Applies the "Только рабочие" filter and, optionally, reorders DoH cards.
+
+        sort=True — фильтр + сортировка по качеству/скорости (кнопка «Только рабочие»).
+        sort=False — фильтр без сортировки и возврат списка к исходному порядку dns.txt,
+        чтобы проверка и снятие фильтра не сдвигали карточки с их мест.
+        """
         only_working = self.btn_filter_working.isChecked()
         sys_card = self.row_cards.get(SYSTEM_DNS_KEY)
         if sys_card is not None:
             sys_card.setVisible(True)
 
-        doh_servers = [s for s in self.server_order if s != SYSTEM_DNS_KEY]
-        has_any_results = any(bool(self.server_results.get(s)) for s in doh_servers)
-        if has_any_results:
-            orig_idx = {s: idx for idx, s in enumerate(doh_servers)}
-            ordered_doh = sorted(
-                doh_servers,
-                key=lambda s: (
-                    1 if self.server_results.get(s) else 0,
-                    *self._server_score(s),
-                    -orig_idx[s],
-                ),
-                reverse=True,
-            )
+        if sort:
+            doh_servers = [s for s in self.server_order if s != SYSTEM_DNS_KEY]
+            has_any_results = any(bool(self.server_results.get(s)) for s in doh_servers)
+            if has_any_results:
+                orig_idx = {s: idx for idx, s in enumerate(doh_servers)}
+                ordered_doh = sorted(
+                    doh_servers,
+                    key=lambda s: (
+                        1 if self.server_results.get(s) else 0,
+                        *self._server_score(s),
+                        -orig_idx[s],
+                    ),
+                    reverse=True,
+                )
+            else:
+                ordered_doh = doh_servers
         else:
-            ordered_doh = doh_servers
+            initial_doh = [
+                s for s in self.base_server_order if s != SYSTEM_DNS_KEY and s in self.row_cards
+            ]
+            current_doh = [s for s in self.server_order if s != SYSTEM_DNS_KEY]
+            ordered_doh = initial_doh + [s for s in current_doh if s not in initial_doh]
+
+        any_doh_visible = False
+        for srv in ordered_doh:
+            card = self.row_cards.get(srv)
+            if card is None:
+                continue
+            if only_working:
+                has_ok = any(r.ok for r in self.server_results.get(srv, {}).values())
+                card.setVisible(has_ok)
+                if has_ok:
+                    any_doh_visible = True
+            else:
+                card.setVisible(True)
+                any_doh_visible = True
 
         for srv in ordered_doh:
             card = self.row_cards.get(srv)
             if card is not None:
                 self.cards_layout.removeWidget(card)
 
-        any_doh_visible = False
         insert_pos = self.cards_layout.indexOf(self.empty_lbl)
         if insert_pos < 0:
             insert_pos = self.cards_layout.count()
@@ -2498,16 +2530,9 @@ class DNSCheckerWindow(QWidget):
                 continue
             self.cards_layout.insertWidget(insert_pos, card)
             insert_pos += 1
-            if only_working:
-                has_ok = any(r.ok for r in self.server_results.get(srv, {}).values())
-                card.setVisible(has_ok)
-                if has_ok:
-                    any_doh_visible = True
-            else:
-                card.setVisible(True)
-                any_doh_visible = True
 
         self.server_order = ([SYSTEM_DNS_KEY] if sys_card is not None else []) + ordered_doh
+
         self.system_divider.setVisible(sys_card is not None and any_doh_visible)
         QTimer.singleShot(0, self._sync_pinned_margin)
 
