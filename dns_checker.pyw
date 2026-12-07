@@ -1223,11 +1223,19 @@ class SvgIconButton(QPushButton):
             self.toggled.connect(self._sync_icon)
         self._sync_icon()
 
+    def _apply_icon(self, pixmap: QPixmap) -> None:
+        """Sets an icon that keeps its exact colors in normal, hover, and disabled states."""
+        icon = QIcon()
+        for mode in (QIcon.Mode.Normal, QIcon.Mode.Disabled, QIcon.Mode.Active, QIcon.Mode.Selected):
+            icon.addPixmap(pixmap, mode, QIcon.State.Off)
+        self.setIcon(icon)
+        self.setIconSize(QSize(self._icon_size, self._icon_size))
+
     def _sync_icon(self) -> None:
         if self._spinning:
-            pm = render_spinner_pixmap(self._icon_size, THEME["primary"], get_spinner_manager().angle)
-            self.setIcon(QIcon(pm))
-            self.setIconSize(QSize(self._icon_size, self._icon_size))
+            self._apply_icon(
+                render_spinner_pixmap(self._icon_size, THEME["primary"], get_spinner_manager().angle)
+            )
             return
         if self.isChecked():
             color = THEME["on_primary_container"]
@@ -1235,14 +1243,11 @@ class SvgIconButton(QPushButton):
             color = self._hover_color
         else:
             color = self._icon_color
-        self.setIcon(svg_icon(self._svg_key, self._icon_size, color))
-        self.setIconSize(QSize(self._icon_size, self._icon_size))
+        self._apply_icon(render_svg_pixmap(self._svg_key, self._icon_size, color))
 
     def _on_spin_tick(self, angle: int) -> None:
         if self._spinning:
-            pm = render_spinner_pixmap(self._icon_size, THEME["primary"], angle)
-            self.setIcon(QIcon(pm))
-            self.setIconSize(QSize(self._icon_size, self._icon_size))
+            self._apply_icon(render_spinner_pixmap(self._icon_size, THEME["primary"], angle))
 
     def set_spinning(self, spinning: bool) -> None:
         """Toggles animated spinner icon state on the button."""
@@ -1344,12 +1349,11 @@ class ServiceStatusChip(QFrame):
         self.text_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.text_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
-        if not compact:
-            layout.addStretch(1)
+        layout.addStretch(1)
         layout.addWidget(self.icon_lbl)
         layout.addWidget(self.text_lbl)
+        layout.addStretch(1)
         if not compact:
-            layout.addStretch(1)
             self.setToolTip(service_name)
 
         self.apply_tone("neutral", "pending", "")
@@ -1469,6 +1473,7 @@ class ServerRowCard(QFrame):
     retest_requested = Signal(str)
     cell_clicked = Signal(str, str)
     cell_hovered = Signal(str, str)
+    summary_changed = Signal()
 
     def __init__(self, server_url: str, expanded: bool = False, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -1533,7 +1538,7 @@ class ServerRowCard(QFrame):
         root.addWidget(self.left_box, 2)
 
         self.compact_badge = ServiceStatusChip(server_url, "Summary", compact=True, parent=self)
-        self.compact_badge.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.compact_badge.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.compact_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         root.addWidget(self.compact_badge)
 
@@ -1594,6 +1599,13 @@ class ServerRowCard(QFrame):
         for chip in self.chips.values():
             chip.setVisible(expanded)
 
+    def badge_natural_width(self) -> int:
+        """Returns the intrinsic width the compact summary badge content needs."""
+        layout = self.compact_badge.layout()
+        if layout is None:
+            return self.compact_badge.sizeHint().width()
+        return layout.sizeHint().width()
+
     def set_applied(self, applied: bool) -> None:
         """Highlights this card as the currently active DNS in Chrome."""
         self._applied = applied
@@ -1612,13 +1624,14 @@ class ServerRowCard(QFrame):
         self._checking = active
         self.btn_retest.setEnabled(not active)
         if active:
-            self.sub_lbl.setText("Проверка...")
+            self.sub_lbl.setText(f"0/{len(AI_SERVICES)} · 0 ок")
             self.sub_lbl.setStyleSheet(f"color: {THEME['primary']}; background: transparent;")
             self.dot_lbl.setStyleSheet(f"background-color: {THEME['primary']}; border-radius: 4px;")
             self.compact_badge.apply_tone("direct", "spinner", f"0/{len(AI_SERVICES)}")
             for chip in self.chips.values():
                 chip.apply_tone("direct", "spinner", "")
                 chip.setToolTip(f"{chip.service_name}: проверка...")
+            self.summary_changed.emit()
 
     def resume_checking(self, results: dict[str, ProbeResult]) -> None:
         """Resumes probing only the services not yet completed in results."""
@@ -1645,6 +1658,7 @@ class ServerRowCard(QFrame):
         for chip in self.chips.values():
             chip.apply_tone("neutral", "pending", "")
             chip.setToolTip(chip.service_name)
+        self.summary_changed.emit()
 
     def stop_checking(self, results: dict[str, ProbeResult]) -> None:
         """Immediately halts all spinning indicators on this card when a check is stopped."""
@@ -1716,6 +1730,7 @@ class ServerRowCard(QFrame):
 
         self.dot_lbl.setStyleSheet(f"background-color: {dot_color}; border-radius: 4px;")
         self.sub_lbl.setStyleSheet(f"color: {sub_color}; background: transparent;")
+        self.summary_changed.emit()
 
     def enterEvent(self, event) -> None:
         self._hover_anim.stop()
@@ -1786,6 +1801,7 @@ class CustomTopBar(QFrame):
     def __init__(self, window: QWidget):
         super().__init__(window)
         self._win = window
+        self._drag_origin = None
         self.setFixedHeight(38)
         self.setStyleSheet(
             f"""
@@ -1844,10 +1860,22 @@ class CustomTopBar(QFrame):
         if event.button() == Qt.MouseButton.LeftButton:
             child = self.childAt(event.position().toPoint())
             if not isinstance(child, QPushButton):
+                self._drag_origin = event.globalPosition().toPoint()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag_origin is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            pos = event.globalPosition().toPoint()
+            if (pos - self._drag_origin).manhattanLength() >= 4:
+                self._drag_origin = None
                 handle = self._win.windowHandle()
                 if handle is not None:
                     handle.startSystemMove()
-        super().mousePressEvent(event)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._drag_origin = None
+        super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -1979,9 +2007,15 @@ class DNSCheckerWindow(QWidget):
         self._resize_edges = Qt.Edge(0)
         self._resize_start_pos = None
         self._resize_start_geom = None
+        self._edge_cursor_active = False
         self._resize_timer = QTimer(self)
         self._resize_timer.setInterval(12)
         self._resize_timer.timeout.connect(self._on_resize_tick)
+        self._badge_width = 0
+        self._badge_sync_timer = QTimer(self)
+        self._badge_sync_timer.setSingleShot(True)
+        self._badge_sync_timer.setInterval(0)
+        self._badge_sync_timer.timeout.connect(self._sync_badge_widths)
         self.setStyleSheet(f"background-color: {THEME['bg_window']}; color: {THEME['text_primary']};")
         QApplication.instance().installEventFilter(self)
 
@@ -2164,6 +2198,12 @@ class DNSCheckerWindow(QWidget):
 
         outer.addWidget(main, 1)
 
+    def _cancel_pending_checks(self) -> None:
+        """Cancels all in-flight retests so late results never land on a freshly rebuilt list."""
+        self.stop_event.set()
+        self._audit_run_id += 1
+        self.stop_event = threading.Event()
+
     def _on_reload_clicked(self) -> None:
         if self.is_running:
             return
@@ -2171,6 +2211,7 @@ class DNSCheckerWindow(QWidget):
 
     def reload_servers(self) -> None:
         """Reloads services from sites.txt and DoH server cards from dns.txt."""
+        self._cancel_pending_checks()
         reload_services_from_disk()
         servers = load_servers_from_disk()
         self._build_empty_cards(servers)
@@ -2185,6 +2226,22 @@ class DNSCheckerWindow(QWidget):
         sb_w = sb.width() if sb.isVisible() else 0
         self.pinned_layout.setContentsMargins(0, 0, 4 + sb_w, 0)
 
+    def _schedule_badge_sync(self) -> None:
+        """Coalesces per-row badge updates into a single width recalculation."""
+        self._badge_sync_timer.start()
+
+    def _sync_badge_widths(self) -> None:
+        """Equalizes all compact summary badges to the widest island, keeping content centered."""
+        cards = list(self.row_cards.values())
+        if not cards:
+            return
+        target = max(card.badge_natural_width() for card in cards)
+        if target == self._badge_width:
+            return
+        self._badge_width = target
+        for card in cards:
+            card.compact_badge.setMinimumWidth(target)
+
     def _build_empty_cards(self, servers: list[str]) -> None:
         self.pinned_layout.removeWidget(self.system_divider)
         for card in self.row_cards.values():
@@ -2192,6 +2249,7 @@ class DNSCheckerWindow(QWidget):
             self.cards_layout.removeWidget(card)
             card.deleteLater()
         self.row_cards.clear()
+        self._badge_width = 0
 
         all_targets = [SYSTEM_DNS_KEY, *servers]
         self.server_order = list(all_targets)
@@ -2210,6 +2268,7 @@ class DNSCheckerWindow(QWidget):
             card.retest_requested.connect(self._retest_single_server)
             card.cell_clicked.connect(self._on_cell_clicked)
             card.cell_hovered.connect(self._on_cell_hovered)
+            card.summary_changed.connect(self._schedule_badge_sync)
             self.row_cards[srv] = card
             if srv == SYSTEM_DNS_KEY:
                 self.pinned_layout.addWidget(card)
@@ -2218,6 +2277,7 @@ class DNSCheckerWindow(QWidget):
                 self.cards_layout.insertWidget(self.cards_layout.count() - 2, card)
         self._sync_reset_policy_button()
         QTimer.singleShot(0, self._sync_pinned_margin)
+        QTimer.singleShot(0, self._sync_badge_widths)
 
     def _toggle_expanded_mode(self, checked: bool) -> None:
         self.expanded_mode = checked
@@ -2276,7 +2336,7 @@ class DNSCheckerWindow(QWidget):
             done_count = total_count - len(remaining)
             self.progress_line.set_progress(done_count / max(1, total_count), instant=True)
             self._sync_run_button()
-            self.top_bar.status_lbl.setText("Проверка..." if self.baseline_ips else "Эталонный DNS...")
+            self._update_global_metrics()
 
             threading.Thread(
                 target=self._run_audit_worker,
@@ -2306,7 +2366,7 @@ class DNSCheckerWindow(QWidget):
         total_count = len(self.server_order) * len(AI_SERVICES)
         self.progress_line.set_progress(0.03, instant=True)
         self._sync_run_button()
-        self.top_bar.status_lbl.setText("Эталонный DNS...")
+        self._update_global_metrics()
 
         threading.Thread(
             target=self._run_audit_worker,
@@ -2423,7 +2483,7 @@ class DNSCheckerWindow(QWidget):
         if run_id != self._audit_run_id or not self.is_running:
             return
         self.baseline_ips = baseline
-        self.top_bar.status_lbl.setText("Проверка...")
+        self._update_global_metrics()
 
     def _on_cell_updated(self, srv: str, svc_name: str, res: ProbeResult, progress: float, run_id: int) -> None:
         if run_id != self._audit_run_id:
@@ -2485,8 +2545,7 @@ class DNSCheckerWindow(QWidget):
             for s in self.server_order
             if any(r.ok and r.is_proxied for r in self.server_results.get(s, {}).values())
         )
-        if any(self.server_results.values()):
-            self.top_bar.status_lbl.setText(f"{working_srv} / {total_srv}")
+        self.top_bar.status_lbl.setText(f"{working_srv} / {total_srv}")
 
     def _on_filter_toggled(self, *_args) -> None:
         """Sorts the list while the "Только рабочие" filter is on; restores dns.txt order when off."""
@@ -2610,7 +2669,17 @@ class DNSCheckerWindow(QWidget):
     def changeEvent(self, event) -> None:
         if hasattr(self, "top_bar"):
             self.top_bar.sync_maximize_icon()
+        if hasattr(self, "_edge_cursor_active") and event.type() in (
+            QEvent.Type.ActivationChange,
+            QEvent.Type.WindowStateChange,
+        ):
+            QTimer.singleShot(0, self._refresh_edge_cursor)
         super().changeEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if not self._resizing:
+            self._apply_edge_cursor(None)
+        super().leaveEvent(event)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -2670,31 +2739,60 @@ class DNSCheckerWindow(QWidget):
             geom.setBottom(max(geom.top() + min_h - 1, geom.bottom() + dy))
         self.setGeometry(geom)
 
+    def _apply_edge_cursor(self, cur) -> None:
+        """Applies or clears the frame-resize override cursor owned by this window."""
+        if cur is None:
+            if self._edge_cursor_active:
+                if QApplication.overrideCursor() is not None:
+                    QApplication.restoreOverrideCursor()
+                self._edge_cursor_active = False
+            return
+        active_override = QApplication.overrideCursor()
+        if self._edge_cursor_active and active_override is not None:
+            if active_override.shape() != cur:
+                QApplication.changeOverrideCursor(cur)
+            return
+        QApplication.setOverrideCursor(cur)
+        self._edge_cursor_active = True
+
+    def _refresh_edge_cursor(self) -> None:
+        """Re-evaluates the resize cursor (and aborts a stale drag) after focus changes."""
+        if not self.isVisible() or not self.isActiveWindow():
+            if self._resizing:
+                self._stop_resizing()
+            else:
+                self._apply_edge_cursor(None)
+            return
+        if self._resizing:
+            return
+        from PySide6.QtGui import QCursor
+        edges = self._edges_at_global(QCursor.pos())
+        self._apply_edge_cursor(self._cursor_for_edges(edges))
+
     def _stop_resizing(self) -> None:
         self._resizing = False
         self._resize_edges = Qt.Edge(0)
         self._resize_timer.stop()
-        if QApplication.overrideCursor() is not None:
-            QApplication.restoreOverrideCursor()
+        self._apply_edge_cursor(None)
+        QTimer.singleShot(0, self._refresh_edge_cursor)
 
     def eventFilter(self, obj, event) -> bool:
         if not self.isVisible():
             return super().eventFilter(obj, event)
         etype = event.type()
-        if etype == QEvent.Type.MouseMove:
+        if etype in (QEvent.Type.WindowDeactivate, QEvent.Type.ApplicationDeactivate):
+            if self._resizing:
+                self._stop_resizing()
+            self._apply_edge_cursor(None)
+        elif etype == QEvent.Type.MouseMove:
             if self._resizing:
                 self._on_resize_tick()
                 return True
             if self.isActiveWindow():
                 edges = self._edges_at_global(event.globalPosition().toPoint())
-                cur = self._cursor_for_edges(edges)
-                if cur is not None:
-                    if QApplication.overrideCursor() is None:
-                        QApplication.setOverrideCursor(cur)
-                    elif QApplication.overrideCursor().shape() != cur:
-                        QApplication.changeOverrideCursor(cur)
-                elif QApplication.overrideCursor() is not None:
-                    QApplication.restoreOverrideCursor()
+                self._apply_edge_cursor(self._cursor_for_edges(edges))
+            else:
+                self._apply_edge_cursor(None)
         elif etype == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
             if self.isActiveWindow():
                 gpos = event.globalPosition().toPoint()
@@ -2704,6 +2802,7 @@ class DNSCheckerWindow(QWidget):
                     self._resize_edges = edges
                     self._resize_start_pos = gpos
                     self._resize_start_geom = self.geometry()
+                    self._apply_edge_cursor(self._cursor_for_edges(edges))
                     self._resize_timer.start()
                     return True
         elif etype == QEvent.Type.MouseButtonRelease and self._resizing:
