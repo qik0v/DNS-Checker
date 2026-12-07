@@ -18,13 +18,13 @@
 pip install PySide6 dnspython requests
 ```
 
-## Как запустить
+## Установка зависимостей 
 
 ```bash
 python dns_checker.pyw
 ```
 
-Ну или просто `pythonw dns_checker.pyw` — тогда без консольного окна.
+Или дважды кликни по dns_checker.pyw
 
 ## Настройка
 
