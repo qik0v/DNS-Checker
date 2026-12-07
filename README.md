@@ -27,18 +27,19 @@ python dns_checker.pyw
 
 ## Настройка
 
-Рядом с `dns_checker.pyw` должны лежать два файла.
-
-`dns.txt` — по одному DoH URL на строку. Пустые строки и строки, начинающиеся с `#`, пропускаются:
+### `dns.txt` — список DoH-серверов
 
 ```text
 https://dns.example.com/dns-query
 https://doh.example.org/dns-query
+# закомментированная строка — не будет проверяться
 ```
 
-`sites.txt` — сервисы, которые надо проверять, в формате `Название | домен | путь`:
+### `sites.txt` — список проверяемых сервисов
 
 ```text
 Service One | service.example.com | /
 Service Two | api.example.org | /v1/health
 ```
+Оба файла должны лежать рядом с `dns_checker.pyw`.
+
